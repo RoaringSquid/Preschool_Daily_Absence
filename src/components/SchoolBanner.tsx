@@ -13,9 +13,13 @@ const SchoolBanner: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
+    // Set initial time immediately
+    setCurrentTime(new Date());
+    
+    // Update every second for real-time display
     const timer = setInterval(() => {
       setCurrentTime(new Date());
-    }, 60000); // Update every minute
+    }, 1000); // Update every second
 
     return () => clearInterval(timer);
   }, []);

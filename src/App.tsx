@@ -13,9 +13,13 @@ import {
   MenuItem,
   Alert,
   Snackbar,
-  CircularProgress
+  CircularProgress,
+  Autocomplete
 } from '@mui/material';
 import { Add, Phone } from '@mui/icons-material';
+import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
+import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
+import dayjs, { Dayjs } from 'dayjs';
 import theme from './theme';
 import SchoolBanner from './components/SchoolBanner';
 import TodayAbsences from './components/TodayAbsences';
@@ -36,20 +40,24 @@ function App() {
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' });
   const [classes, setClasses] = useState<Class[]>([]);
+  const [studentNames, setStudentNames] = useState<string[]>([]);
   const [loadingClasses, setLoadingClasses] = useState(false);
+  const [loadingStudentNames, setLoadingStudentNames] = useState(false);
   const [validatingStudent, setValidatingStudent] = useState(false);
   
   // Manual entry form state
   const [formData, setFormData] = useState({
     studentName: '',
     className: '',
+    absenceDate: dayjs() as Dayjs,
     reason: ''
   });
 
-  // Fetch classes when manual dialog opens
+  // Fetch classes and student names when manual dialog opens
   useEffect(() => {
     if (manualDialogOpen) {
       fetchClasses();
+      fetchStudentNames();
     }
   }, [manualDialogOpen]);
 
@@ -70,6 +78,26 @@ function App() {
       });
     } finally {
       setLoadingClasses(false);
+    }
+  };
+
+  const fetchStudentNames = async () => {
+    setLoadingStudentNames(true);
+    try {
+      const response = await fetch('http://localhost:5001/api/students/names');
+      if (!response.ok) {
+        throw new Error('Failed to fetch student names');
+      }
+      const namesData = await response.json();
+      setStudentNames(namesData);
+    } catch (error) {
+      setSnackbar({ 
+        open: true, 
+        message: 'Failed to load student names', 
+        severity: 'error' 
+      });
+    } finally {
+      setLoadingStudentNames(false);
     }
   };
 
@@ -148,7 +176,7 @@ function App() {
           studentName: formData.studentName.trim(),
           className: formData.className,
           reason: formData.reason.trim(),
-          absenceDate: new Date().toISOString().split('T')[0]
+          absenceDate: formData.absenceDate.format('YYYY-MM-DD')
         })
       });
       
@@ -163,7 +191,7 @@ function App() {
         severity: 'success' 
       });
       setManualDialogOpen(false);
-      setFormData({ studentName: '', className: '', reason: '' });
+      setFormData({ studentName: '', className: '', absenceDate: dayjs(), reason: '' });
       handleRefresh();
     } catch (error: any) {
       setSnackbar({ 
@@ -205,13 +233,13 @@ function App() {
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             {/* Today's Absences */}
-            <TodayAbsences key={refreshKey} onRefresh={handleRefresh} />
+            <TodayAbsences onRefresh={handleRefresh} refreshKey={refreshKey} />
             
             {/* Calendar */}
-            <AbsenceCalendar />
+            <AbsenceCalendar refreshKey={refreshKey} onRefresh={handleRefresh} />
             
             {/* Statistics */}
-            <AbsenceStats />
+            <AbsenceStats refreshKey={refreshKey} />
           </Box>
         </Container>
 
@@ -239,53 +267,89 @@ function App() {
             <Alert severity="info" sx={{ mb: 2 }}>
               Enter the student's name exactly as it appears in the system. The system will verify the student exists in the selected class before adding the absence.
             </Alert>
-            <Box sx={{ pt: 1 }}>
-              <TextField
-                label="Student Name"
-                fullWidth
-                value={formData.studentName}
-                onChange={(e) => setFormData({ ...formData, studentName: e.target.value })}
-                sx={{ mb: 2 }}
-                helperText="Enter the full name of the student"
-              />
-              <TextField
-                label="Class"
-                fullWidth
-                select
-                value={formData.className}
-                onChange={(e) => setFormData({ ...formData, className: e.target.value })}
-                sx={{ mb: 2 }}
-                disabled={loadingClasses}
-              >
-                {loadingClasses ? (
-                  <MenuItem disabled>
-                    <CircularProgress size={20} sx={{ mr: 1 }} />
-                    Loading classes...
-                  </MenuItem>
-                ) : (
-                  classes.map((classItem) => (
-                    <MenuItem key={classItem.id} value={classItem.name}>
-                      {classItem.name}
+            <LocalizationProvider dateAdapter={AdapterDayjs}>
+              <Box sx={{ pt: 1 }}>
+                <Autocomplete
+                  options={studentNames}
+                  value={formData.studentName}
+                  onChange={(event, newValue) => {
+                    setFormData({ ...formData, studentName: newValue || '' });
+                  }}
+                  onInputChange={(event, newInputValue) => {
+                    setFormData({ ...formData, studentName: newInputValue });
+                  }}
+                  freeSolo
+                  loading={loadingStudentNames}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="Student Name"
+                      helperText="Type or select the full name of the student"
+                      sx={{ mb: 2 }}
+                      InputProps={{
+                        ...params.InputProps,
+                        endAdornment: (
+                          <>
+                            {loadingStudentNames ? <CircularProgress color="inherit" size={20} /> : null}
+                            {params.InputProps.endAdornment}
+                          </>
+                        ),
+                      }}
+                    />
+                  )}
+                />
+                <TextField
+                  label="Class"
+                  fullWidth
+                  select
+                  value={formData.className}
+                  onChange={(e) => setFormData({ ...formData, className: e.target.value })}
+                  sx={{ mb: 2 }}
+                  disabled={loadingClasses}
+                >
+                  {loadingClasses ? (
+                    <MenuItem disabled>
+                      <CircularProgress size={20} sx={{ mr: 1 }} />
+                      Loading classes...
                     </MenuItem>
-                  ))
-                )}
-              </TextField>
-              <TextField
-                label="Reason for Absence"
-                fullWidth
-                multiline
-                rows={3}
-                value={formData.reason}
-                onChange={(e) => setFormData({ ...formData, reason: e.target.value })}
-                helperText="Provide a detailed reason for the absence"
-              />
-            </Box>
+                  ) : (
+                    classes.map((classItem) => (
+                      <MenuItem key={classItem.id} value={classItem.name}>
+                        {classItem.name}
+                      </MenuItem>
+                    ))
+                  )}
+                </TextField>
+                <DatePicker
+                  label="Absence Date"
+                  value={formData.absenceDate}
+                  onChange={(newValue) => newValue && setFormData({ ...formData, absenceDate: newValue })}
+                  format="DD/MM/YYYY"
+                  slotProps={{ 
+                    textField: { 
+                      fullWidth: true,
+                      sx: { mb: 2 },
+                      helperText: "Select the date of absence (DD/MM/YYYY)"
+                    }
+                  }}
+                />
+                <TextField
+                  label="Reason for Absence"
+                  fullWidth
+                  multiline
+                  rows={3}
+                  value={formData.reason}
+                  onChange={(e) => setFormData({ ...formData, reason: e.target.value })}
+                  helperText="Provide a detailed reason for the absence"
+                />
+              </Box>
+            </LocalizationProvider>
           </DialogContent>
           <DialogActions>
             <Button 
               onClick={() => {
                 setManualDialogOpen(false);
-                setFormData({ studentName: '', className: '', reason: '' });
+                setFormData({ studentName: '', className: '', absenceDate: dayjs(), reason: '' });
               }}
               disabled={validatingStudent}
             >

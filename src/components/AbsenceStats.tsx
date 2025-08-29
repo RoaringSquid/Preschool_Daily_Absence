@@ -30,7 +30,11 @@ interface AbsenceStats {
   reasons: string;
 }
 
-const AbsenceStats: React.FC = () => {
+interface AbsenceStatsProps {
+  refreshKey?: number;
+}
+
+const AbsenceStats: React.FC<AbsenceStatsProps> = ({ refreshKey }) => {
   const [stats, setStats] = useState<AbsenceStats[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +65,7 @@ const AbsenceStats: React.FC = () => {
 
   useEffect(() => {
     fetchStats();
-  }, [startDate, endDate]);
+  }, [startDate, endDate, refreshKey]);
 
   const generateReport = async () => {
     try {
@@ -75,16 +79,21 @@ const AbsenceStats: React.FC = () => {
       
       const data = await response.json();
       
+      // Debug: log the first record to console
+      console.log('First absence record:', data[0]);
+      
       // Create CSV content
       const csvContent = [
-        ['Date', 'Student Name', 'Class', 'Reason', 'Status', 'Reported At'].join(','),
+        ['Absence Date', 'Student Name', 'Class', 'Reason', 'Status', 'Reported At', 'Original Message', 'Phone Number'].join(','),
         ...data.map((absence: any) => [
-          absence.absence_date,
-          absence.student_name,
-          absence.class_name,
-          absence.reason,
-          absence.status,
-          new Date(absence.reported_at).toLocaleString()
+          `"${absence.absence_date ? absence.absence_date.split('T')[0] : ''}"`,
+          `"${absence.student_name || ''}"`,
+          `"${absence.class_name || ''}"`,
+          `"${absence.reason || ''}"`,
+          `"${absence.status || ''}"`,
+          `"${absence.reported_at ? new Date(absence.reported_at).toLocaleString() : ''}"`,
+          `"${(absence.original_message || '').replace(/"/g, '""')}"`,
+          `"='${absence.phone_number || ''}'"`
         ].join(','))
       ].join('\n');
       

@@ -1,6 +1,17 @@
 const express = require('express');
 const router = express.Router();
 
+// GET /api/students/names - Get all student names for autocomplete
+router.get('/names', async (req, res) => {
+    try {
+        const studentNames = await req.db.getAllStudentNames();
+        res.json(studentNames);
+    } catch (error) {
+        console.error('Error fetching student names:', error);
+        res.status(500).json({ error: 'Failed to fetch student names' });
+    }
+});
+
 // POST /api/students/validate - Validate student exists in specified class
 router.post('/validate', async (req, res) => {
     try {

@@ -58,11 +58,14 @@ class Database {
                     student_full_name as student_name,
                     class_name,
                     absence_reason as reason,
-                    absence_date,
+                    TO_CHAR(absence_date, 'YYYY-MM-DD') as absence_date,
                     created_at as reported_at,
-                    phone_call_id as phone_system_call_id,
+                    NULL as phone_system_call_id,
                     absence_status as status,
-                    NULL as notes
+                    NULL as notes,
+                    original_message,
+                    phone_number,
+                    verification_status
                 FROM absences_frontend 
                 WHERE DATE(absence_date) = DATE($1) 
                 ORDER BY class_name, student_full_name
@@ -84,11 +87,14 @@ class Database {
                     student_full_name as student_name,
                     class_name,
                     absence_reason as reason,
-                    absence_date,
+                    TO_CHAR(absence_date, 'YYYY-MM-DD') as absence_date,
                     created_at as reported_at,
-                    phone_call_id as phone_system_call_id,
+                    NULL as phone_system_call_id,
                     absence_status as status,
-                    NULL as notes
+                    NULL as notes,
+                    original_message,
+                    phone_number,
+                    verification_status
                 FROM absences_frontend 
                 WHERE DATE(absence_date) BETWEEN DATE($1) AND DATE($2)
                 ORDER BY absence_date DESC, class_name, student_full_name
@@ -110,13 +116,10 @@ class Database {
                     class_name, 
                     absence_reason, 
                     absence_date, 
-                    phone_call_id, 
                     absence_status,
-                    phone_number,
-                    call_duration,
-                    call_transcript
+                    phone_number
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 RETURNING id
             `;
             
@@ -125,11 +128,8 @@ class Database {
                 className, 
                 reason, 
                 absenceDate, 
-                phoneCallId, 
                 status,
-                phoneNumber,
-                callDuration,
-                transcript
+                phoneNumber
             ]);
             return { id: result.rows[0].id, changes: 1 };
         } catch (err) {
@@ -159,12 +159,39 @@ class Database {
         }
     }
 
-    // Update absence record
+    // Update absence record (status only)
     async updateAbsence(id, status, notes = null) {
         try {
             const query = 'UPDATE absences_frontend SET absence_status = $1 WHERE id = $2';
             
             const result = await this.pool.query(query, [status, id]);
+            return { changes: result.rowCount };
+        } catch (err) {
+            throw err;
+        }
+    }
+
+    // Update complete absence record (all fields)
+    async updateAbsenceComplete(id, studentName, className, reason, absenceDate, status = 'reported') {
+        try {
+            const query = `
+                UPDATE absences_frontend 
+                SET student_full_name = $1, 
+                    class_name = $2, 
+                    absence_reason = $3, 
+                    absence_date = $4,
+                    absence_status = $5
+                WHERE id = $6
+            `;
+            
+            const result = await this.pool.query(query, [
+                studentName, 
+                className, 
+                reason, 
+                absenceDate, 
+                status,
+                id
+            ]);
             return { changes: result.rowCount };
         } catch (err) {
             throw err;
@@ -183,16 +210,39 @@ class Database {
         }
     }
 
-    // Get all classes from absences_frontend
+    // Update verification status
+    async updateVerificationStatus(id, verificationStatus) {
+        try {
+            const query = 'UPDATE absences_frontend SET verification_status = $1 WHERE id = $2';
+            
+            const result = await this.pool.query(query, [verificationStatus, id]);
+            return { changes: result.rowCount };
+        } catch (err) {
+            throw err;
+        }
+    }
+
+    // Get all classes from classes table
     async getClasses() {
         try {
             const query = `
-                SELECT DISTINCT 
+                SELECT 
+                    class_id as id,
                     class_name as name,
-                    class_teacher_name as teacher_name,
-                    class_capacity as capacity
-                FROM absences_frontend 
-                ORDER BY class_name
+                    teacher_name,
+                    capacity
+                FROM classes 
+                ORDER BY 
+                    CASE class_name 
+                        WHEN 'Nursery' THEN 1
+                        WHEN 'Reception' THEN 2
+                        WHEN 'Year 1' THEN 3
+                        WHEN 'Year 2' THEN 4
+                        WHEN 'Year 3' THEN 5
+                        WHEN 'Year 4' THEN 6
+                        WHEN 'Year 5' THEN 7
+                        ELSE 8
+                    END
             `;
             
             const result = await this.pool.query(query);
@@ -202,40 +252,91 @@ class Database {
         }
     }
 
-    // Validate student exists in specified class (from absences_frontend data)
+    // Validate student exists in specified class by cross-referencing students and classes tables
     async validateStudent(studentName, className) {
         try {
             const query = `
-                SELECT DISTINCT 
-                    student_full_name as full_name,
-                    class_name,
-                    class_teacher_name as teacher_name
-                FROM absences_frontend 
-                WHERE student_full_name = $1 AND class_name = $2
+                SELECT 
+                    s.student_full_name,
+                    s.class_id,
+                    c.class_name,
+                    c.teacher_name
+                FROM students s
+                INNER JOIN classes c ON s.class_id = c.class_id
+                WHERE s.student_full_name = $1 AND c.class_name = $2
                 LIMIT 1
             `;
             
             const result = await this.pool.query(query, [studentName, className]);
-            return result.rows.length > 0 ? result.rows[0] : null;
+            
+            if (result.rows.length > 0) {
+                return {
+                    full_name: result.rows[0].student_full_name,
+                    class_name: result.rows[0].class_name,
+                    teacher_name: result.rows[0].teacher_name,
+                    class_id: result.rows[0].class_id
+                };
+            }
+            
+            // If no match found, provide detailed error information
+            // Check if student exists at all
+            const studentCheckQuery = `
+                SELECT student_full_name, class_id 
+                FROM students 
+                WHERE student_full_name = $1
+            `;
+            const studentResult = await this.pool.query(studentCheckQuery, [studentName]);
+            
+            if (studentResult.rows.length === 0) {
+                throw new Error(`Student "${studentName}" does not exist in the database`);
+            } else {
+                // Student exists but in different class
+                const studentClassQuery = `
+                    SELECT c.class_name 
+                    FROM students s
+                    INNER JOIN classes c ON s.class_id = c.class_id
+                    WHERE s.student_full_name = $1
+                `;
+                const classResult = await this.pool.query(studentClassQuery, [studentName]);
+                const actualClass = classResult.rows[0].class_name;
+                throw new Error(`Student "${studentName}" is registered in "${actualClass}", not "${className}"`);
+            }
         } catch (err) {
             throw err;
         }
     }
 
-    // Get all students from absences_frontend
+    // Get all students from students table
     async getAllStudents() {
         try {
             const query = `
                 SELECT DISTINCT 
-                    student_full_name as full_name,
-                    class_name,
-                    class_teacher_name as teacher_name
-                FROM absences_frontend 
-                ORDER BY class_name, student_full_name
+                    s.student_full_name as full_name,
+                    c.class_name,
+                    c.teacher_name
+                FROM students s
+                INNER JOIN classes c ON s.class_id = c.class_id
+                ORDER BY s.student_full_name
             `;
             
             const result = await this.pool.query(query);
             return result.rows;
+        } catch (err) {
+            throw err;
+        }
+    }
+
+    // Get all student names only (for autocomplete)
+    async getAllStudentNames() {
+        try {
+            const query = `
+                SELECT DISTINCT student_full_name 
+                FROM students 
+                ORDER BY student_full_name
+            `;
+            
+            const result = await this.pool.query(query);
+            return result.rows.map(row => row.student_full_name);
         } catch (err) {
             throw err;
         }

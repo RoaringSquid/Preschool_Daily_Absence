@@ -90,24 +90,54 @@ router.get('/stats', async (req, res) => {
     }
 });
 
-// PUT /api/absences/:id - Update absence status
+// PUT /api/absences/:id - Update absence details
 router.put('/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        const { status, notes } = req.body;
+        const { studentName, className, reason, absenceDate, status, notes } = req.body;
         
         if (!id || isNaN(parseInt(id))) {
             return res.status(400).json({ error: 'Valid absence ID is required' });
         }
         
-        if (!status || !['reported', 'pending verification'].includes(status)) {
-            return res.status(400).json({ error: 'Valid status is required (reported, pending verification)' });
-        }
-        
-        const result = await req.db.updateAbsence(parseInt(id), status, notes || null);
-        
-        if (result.changes === 0) {
-            return res.status(404).json({ error: 'Absence not found' });
+        // If updating full absence details (not just status)
+        if (studentName !== undefined || className !== undefined || reason !== undefined || absenceDate !== undefined) {
+            if (!studentName || !className || !reason || !absenceDate) {
+                return res.status(400).json({ 
+                    error: 'Student name, class name, reason, and absence date are required for full update' 
+                });
+            }
+            
+            // Validate student exists in the specified class
+            try {
+                await req.db.validateStudent(studentName.trim(), className);
+            } catch (validationError) {
+                return res.status(400).json({ error: validationError.message });
+            }
+            
+            const result = await req.db.updateAbsenceComplete(
+                parseInt(id), 
+                studentName, 
+                className, 
+                reason, 
+                absenceDate,
+                status || 'reported'
+            );
+            
+            if (result.changes === 0) {
+                return res.status(404).json({ error: 'Absence not found' });
+            }
+        } else {
+            // Legacy status-only update
+            if (!status || !['reported', 'pending verification'].includes(status)) {
+                return res.status(400).json({ error: 'Valid status is required (reported, pending verification)' });
+            }
+            
+            const result = await req.db.updateAbsence(parseInt(id), status, notes || null);
+            
+            if (result.changes === 0) {
+                return res.status(404).json({ error: 'Absence not found' });
+            }
         }
         
         res.json({ message: 'Absence updated successfully' });
@@ -136,6 +166,33 @@ router.delete('/:id', async (req, res) => {
     } catch (error) {
         console.error('Error deleting absence:', error);
         res.status(500).json({ error: 'Failed to delete absence' });
+    }
+});
+
+// PATCH /api/absences/:id/verification - Update verification status
+router.patch('/:id/verification', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { verification_status } = req.body;
+        
+        if (!id || isNaN(parseInt(id))) {
+            return res.status(400).json({ error: 'Valid absence ID is required' });
+        }
+        
+        if (!verification_status || !['verified', 'unverified', 'pending'].includes(verification_status)) {
+            return res.status(400).json({ error: 'Valid verification status is required (verified, unverified, pending)' });
+        }
+        
+        const result = await req.db.updateVerificationStatus(parseInt(id), verification_status);
+        
+        if (result.changes === 0) {
+            return res.status(404).json({ error: 'Absence not found' });
+        }
+        
+        res.json({ message: 'Verification status updated successfully' });
+    } catch (error) {
+        console.error('Error updating verification status:', error);
+        res.status(500).json({ error: 'Failed to update verification status' });
     }
 });
 
